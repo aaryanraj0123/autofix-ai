@@ -27,7 +27,7 @@ tracing = "0.1.41"
 # Linux-only: sandbox via nix crate
 [target.'cfg(target_os = "linux")'.dependencies]
 nix = { version = "0.29.0", features = ["sched", "fs", "process", "signal", "user", "net"] }
-seccompiler = "0.4.0"
+seccompiler = "0.5.0"
 
 [build-dependencies]
 pyo3-build-config = "0.28"
