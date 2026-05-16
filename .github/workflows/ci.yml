@@ -71,7 +71,7 @@ jobs:
           pytest tests/test_core.py -v --tb=short --cov=app --cov-report=xml
 
       - name: Upload coverage
-        uses: codecov/codecov-action@v4
+        uses: codecov/codecov-action@v6
         if: success()
         with:
           file: ./coverage.xml
