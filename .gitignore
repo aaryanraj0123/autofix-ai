@@ -1,0 +1,66 @@
+# ── Python ────────────────────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyo
+*.pyd
+*.so
+*.egg
+*.egg-info/
+dist/
+build/
+.eggs/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+*.log
+
+# ── Environment & Secrets ─────────────────────────────────────────────────────
+.env
+.env.*
+!.env.example
+!.env.test.example
+
+# ── JWT / Crypto Keys ─────────────────────────────────────────────────────────
+keys/
+*.pem
+*.key
+*.p12
+*.pfx
+
+# ── Docker / Compose ─────────────────────────────────────────────────────────
+.dockerignore
+docker-compose.override.yml
+
+# ── Node / Frontend ───────────────────────────────────────────────────────────
+node_modules/
+frontend/dist/
+frontend/.vite/
+*.tsbuildinfo
+
+# ── Rust ──────────────────────────────────────────────────────────────────────
+autofix_core/target/
+
+# ── Go ────────────────────────────────────────────────────────────────────────
+gateway/bin/
+gateway/*.test
+
+# ── IDE ───────────────────────────────────────────────────────────────────────
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# ── OS ────────────────────────────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+
+# ── Data / Models ─────────────────────────────────────────────────────────────
+models/
+*.gguf
+
+# ── Alembic ───────────────────────────────────────────────────────────────────
+# Don't ignore migrations — they are source-controlled

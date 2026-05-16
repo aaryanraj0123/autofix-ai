@@ -1,0 +1,17 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: autofix-api
+    static_configs:
+      - targets: ["api:8000"]
+    metrics_path: /metrics
+
+  - job_name: autofix-gateway
+    static_configs:
+      - targets: ["gateway:9091"]
+
+  - job_name: redis
+    static_configs:
+      - targets: ["redis:6379"]

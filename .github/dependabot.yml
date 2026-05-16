@@ -1,0 +1,48 @@
+# FIX: Dependabot was completely missing — no automated dependency updates
+version: 2
+updates:
+  # Python dependencies
+  - package-ecosystem: pip
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+    open-pull-requests-limit: 10
+    reviewers:
+      - "YOUR_GITHUB_USERNAME"
+    labels:
+      - "dependencies"
+      - "python"
+    ignore:
+      # Pin major versions manually
+      - dependency-name: "fastapi"
+        update-types: ["version-update:semver-major"]
+
+  # GitHub Actions
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+    labels:
+      - "dependencies"
+      - "github-actions"
+
+  # Go (gateway)
+  - package-ecosystem: gomod
+    directory: "/gateway"
+    schedule:
+      interval: weekly
+    labels:
+      - "dependencies"
+      - "go"
+
+  # Rust (autofix_core)
+  - package-ecosystem: cargo
+    directory: "/autofix_core"
+    schedule:
+      interval: weekly
+    labels:
+      - "dependencies"
+      - "rust"

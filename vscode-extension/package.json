@@ -1,0 +1,124 @@
+{
+  "name": "autofix-ai",
+  "displayName": "AutoFix AI — Autonomous Python Debugging",
+  "description": "Instantly fix Python errors with AI. Rule engine → Vector cache → Local LLM → Claude fallback.",
+  "version": "1.0.0",
+  "publisher": "autofix-ai",
+  "icon": "images/icon.png",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/autofix-ai/vscode-extension"
+  },
+  "engines": { "vscode": "^1.95.0" },
+  "categories": ["Other", "Debuggers", "AI"],
+  "keywords": ["python", "debugging", "ai", "autofix", "repair", "error"],
+  "activationEvents": ["onLanguage:python", "workspaceContains:**/*.py"],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "autofix.fixError",
+        "title": "AutoFix AI: Fix This Error",
+        "icon": "$(zap)"
+      },
+      {
+        "command": "autofix.fixFromClipboard",
+        "title": "AutoFix AI: Fix Error from Clipboard"
+      },
+      {
+        "command": "autofix.showPanel",
+        "title": "AutoFix AI: Open Dashboard"
+      },
+      {
+        "command": "autofix.login",
+        "title": "AutoFix AI: Login"
+      },
+      {
+        "command": "autofix.setApiKey",
+        "title": "AutoFix AI: Set API Key"
+      }
+    ],
+    "menus": {
+      "editor/context": [
+        {
+          "command": "autofix.fixError",
+          "when": "editorLangId == python",
+          "group": "1_modification"
+        }
+      ],
+      "terminal/context": [
+        { "command": "autofix.fixFromClipboard", "group": "1_modification" }
+      ]
+    },
+    "keybindings": [
+      {
+        "command": "autofix.fixError",
+        "key": "ctrl+shift+f",
+        "mac": "cmd+shift+f",
+        "when": "editorLangId == python"
+      }
+    ],
+    "configuration": {
+      "title": "AutoFix AI",
+      "properties": {
+        "autofixAi.apiUrl": {
+          "type": "string",
+          "default": "https://api.autofix.ai",
+          "description": "AutoFix AI API endpoint"
+        },
+        "autofixAi.apiKey": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "API key from [AutoFix AI Dashboard](https://app.autofix.ai/api-keys)"
+        },
+        "autofixAi.autoApply": {
+          "type": "boolean",
+          "default": false,
+          "description": "Automatically apply high-confidence fixes without confirmation"
+        },
+        "autofixAi.showCostEstimate": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show LLM cost estimate in notifications"
+        },
+        "autofixAi.validationLevel": {
+          "type": "string",
+          "enum": ["basic", "imports", "tests"],
+          "default": "imports",
+          "description": "Validation depth for generated patches"
+        }
+      }
+    },
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "autofix-ai",
+          "title": "AutoFix AI",
+          "icon": "images/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "autofix-ai": [
+        { "id": "autofix.repairHistory", "name": "Repair History" },
+        { "id": "autofix.secondBrain",   "name": "Second Brain" },
+        { "id": "autofix.ruleEngine",    "name": "Rule Engine" }
+      ]
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run build",
+    "build": "esbuild src/extension.ts --bundle --outfile=dist/extension.js --external:vscode --format=cjs --platform=node --minify",
+    "dev": "npm run build -- --watch",
+    "package": "vsce package",
+    "test": "node ./out/test/runTest.js"
+  },
+  "devDependencies": {
+    "@types/node": "^22.9.0",
+    "@types/vscode": "^1.95.0",
+    "@vscode/vsce": "^3.2.1",
+    "esbuild": "^0.24.0",
+    "typescript": "^5.6.3"
+  },
+  "dependencies": {}
+}

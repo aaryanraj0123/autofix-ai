@@ -1,0 +1,297 @@
+# AutoFix AI v5.0 — Docker Compose (Development)
+#
+# FIX: SECRET_KEY now read from .env (no hardcoded default)
+# FIX: GF_SECURITY_ADMIN_PASSWORD now read from GRAFANA_ADMIN_PASSWORD env
+# FIX: docker.sock removed from api/worker — use DOCKER_HOST TCP instead
+# FIX: Added healthchecks for worker and beat services
+# FIX: Added keys volume for persistent JWT keys (/tmp was ephemeral)
+# FIX: Added loki + promtail services (were referenced in configs but absent)
+# FIX: ENVIRONMENT changed from "development" to match Literal values
+#
+# Usage:
+#   cp .env.example .env && nano .env
+#   docker compose up -d
+#   docker compose --profile llm up -d   # includes llama.cpp
+
+version: "3.9"
+name: autofix-v5
+
+x-common-env: &common-env
+  DATABASE_URL: postgresql+asyncpg://autofix:${POSTGRES_PASSWORD:-autofix}@postgres:5432/autofix
+  REDIS_URL: redis://redis:6379/0
+  SECRET_KEY: ${SECRET_KEY:?SECRET_KEY must be set in .env}
+  ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+  LOCAL_MODEL_URL: http://llamacpp:8081/v1
+  LOCAL_MODEL_NAME: qwen2.5-coder-7b-instruct-q4_k_m
+  ENVIRONMENT: development
+  LOG_LEVEL: INFO
+  CORS_ORIGINS: http://localhost:3000,http://localhost:5173
+  SENTRY_DSN: ${SENTRY_DSN:-}
+  # FIX: JWT keys on named volume, not /tmp
+  JWT_KEY_DIR: /app/keys
+  # FIX: metrics auth token (empty = metrics disabled in prod)
+  PROMETHEUS_AUTH_TOKEN: ${PROMETHEUS_AUTH_TOKEN:-}
+  # FIX: billing fail-closed flag
+  BILLING_FAIL_CLOSED: ${BILLING_FAIL_CLOSED:-false}
+
+services:
+  # ── Core Infrastructure ────────────────────────────────────────────────────
+  postgres:
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: autofix
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-autofix}
+      POSTGRES_DB: autofix
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ./docker/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql
+    # FIX: Do not expose 5432 to host in production — comment this out
+    ports: ["5432:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U autofix -d autofix"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:8.0-alpine
+    restart: unless-stopped
+    command: >
+      redis-server
+      --save 60 1
+      --loglevel warning
+      --maxmemory 512mb
+      --maxmemory-policy allkeys-lru
+      --appendonly yes
+    volumes:
+      - redis_data:/data
+    # FIX: Do not expose 6379 to host in production — comment this out
+    ports: ["6379:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.11-alpine
+    restart: unless-stopped
+    environment:
+      CLICKHOUSE_DB: autofix_analytics
+      CLICKHOUSE_USER: autofix
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-autofix}
+    volumes:
+      - ch_data:/var/lib/clickhouse
+      - ./docker/clickhouse/init.sql:/docker-entrypoint-initdb.d/init.sql
+    ports:
+      - "8123:8123"
+      - "9000:9000"
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8123/ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # ── llama.cpp server (free local LLM) ─────────────────────────────────────
+  llamacpp:
+    image: ghcr.io/ggerganov/llama.cpp:server
+    restart: unless-stopped
+    volumes:
+      - model_data:/models
+    command: >
+      -m /models/qwen2.5-coder-7b-instruct-q4_k_m.gguf
+      --host 0.0.0.0 --port 8081
+      --ctx-size 8192
+      --threads 8
+      --n-gpu-layers 0
+      --parallel 4
+      --cont-batching
+      --log-disable
+    ports: ["8081:8081"]
+    profiles: ["llm"]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8081/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  # ── Python Backend ─────────────────────────────────────────────────────────
+  api:
+    build:
+      context: .
+      dockerfile: docker/api.Dockerfile
+      target: production
+    restart: unless-stopped
+    environment:
+      <<: *common-env
+    volumes:
+      # FIX: JWT keys on named volume (persistent across restarts)
+      - jwt_keys:/app/keys
+      # FIX: Removed /var/run/docker.sock — container escape vector.
+      # If sandbox needs Docker, use DOCKER_HOST pointing to a dedicated
+      # Docker-in-Docker sidecar with restricted access.
+    ports: ["8000:8000"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis:    { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  worker:
+    build:
+      context: .
+      dockerfile: docker/api.Dockerfile
+      target: production
+    restart: unless-stopped
+    command: >
+      celery -A app.tasks.repair_tasks.celery_app worker
+      --queues=urgent,batch,maintenance
+      --concurrency=8
+      --prefetch-multiplier=1
+      --max-tasks-per-child=200
+      --loglevel=info
+    environment:
+      <<: *common-env
+    volumes:
+      - jwt_keys:/app/keys
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis:    { condition: service_healthy }
+    # FIX: Added healthcheck for worker (was missing)
+    healthcheck:
+      test: ["CMD", "celery", "-A", "app.tasks.repair_tasks.celery_app", "inspect", "ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 15s
+
+  beat:
+    build:
+      context: .
+      dockerfile: docker/api.Dockerfile
+      target: production
+    restart: unless-stopped
+    command: celery -A app.tasks.repair_tasks.celery_app beat --loglevel=info
+    environment:
+      <<: *common-env
+    volumes:
+      - jwt_keys:/app/keys
+    depends_on:
+      redis: { condition: service_healthy }
+    # FIX: Added healthcheck for beat (was missing)
+    healthcheck:
+      test: ["CMD", "pgrep", "-f", "celery.*beat"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  # ── Go API Gateway ─────────────────────────────────────────────────────────
+  gateway:
+    build:
+      context: ./gateway
+      dockerfile: ../docker/gateway.Dockerfile
+    restart: unless-stopped
+    environment:
+      BACKEND_URL: http://api:8000
+      REDIS_URL: redis://redis:6379/0
+      JWT_ISSUER: https://autofix.ai
+      JWKS_URL: http://api:8000/.well-known/jwks.json
+      PORT: "80"
+      LOG_LEVEL: info
+    ports: ["80:80"]
+    depends_on:
+      api: { condition: service_healthy }
+
+  # ── Migrations + Seeding ───────────────────────────────────────────────────
+  migrate:
+    build:
+      context: .
+      dockerfile: docker/api.Dockerfile
+      target: production
+    command: >
+      sh -c "
+        alembic upgrade head &&
+        python -m seeds.run_all
+      "
+    environment:
+      <<: *common-env
+      RUN_SEED: "true"
+    volumes:
+      - jwt_keys:/app/keys
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis:    { condition: service_healthy }
+    restart: "no"
+
+  # ── Frontend ───────────────────────────────────────────────────────────────
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: ../docker/frontend.Dockerfile
+    restart: unless-stopped
+    ports: ["3000:3000"]
+    environment:
+      VITE_API_URL: http://localhost:80
+    depends_on:
+      gateway: { condition: service_started }
+
+  # ── Observability ──────────────────────────────────────────────────────────
+  prometheus:
+    image: prom/prometheus:v3.0.1
+    restart: unless-stopped
+    volumes:
+      - ./docker/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prom_data:/prometheus
+    ports: ["9090:9090"]
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.retention.time=30d'
+
+  grafana:
+    image: grafana/grafana:11.4.0
+    restart: unless-stopped
+    environment:
+      # FIX: Password read from env var (was hardcoded "admin")
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?GRAFANA_ADMIN_PASSWORD must be set}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_SERVER_ROOT_URL: http://localhost:3001
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./docker/grafana/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./docker/grafana/datasources:/etc/grafana/provisioning/datasources:ro
+    ports: ["3001:3000"]
+
+  # FIX: Added Loki + Promtail (were referenced in config files but absent from compose)
+  loki:
+    image: grafana/loki:3.3.0
+    restart: unless-stopped
+    volumes:
+      - ./docker/loki/loki.yml:/etc/loki/config.yml:ro
+      - loki_data:/loki
+    ports: ["3100:3100"]
+    command: -config.file=/etc/loki/config.yml
+
+  promtail:
+    image: grafana/promtail:3.3.0
+    restart: unless-stopped
+    volumes:
+      - ./docker/promtail/promtail.yml:/etc/promtail/config.yml:ro
+      - /var/log:/var/log:ro
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+    command: -config.file=/etc/promtail/config.yml
+
+volumes:
+  pg_data:
+  redis_data:
+  ch_data:
+  prom_data:
+  grafana_data:
+  model_data:
+  loki_data:
+  # FIX: Named volume for JWT keys — persists across container restarts
+  jwt_keys:

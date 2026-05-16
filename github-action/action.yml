@@ -1,0 +1,58 @@
+name: 'AutoFix AI'
+description: 'Fix failed Python CI builds automatically'
+author: 'AutoFix AI'
+
+branding:
+  icon: 'zap'
+  color: 'blue'
+
+inputs:
+  api-key:
+    description: 'AutoFix AI API key (store as AUTOFIX_API_KEY secret)'
+    required: true
+  api-url:
+    description: 'AutoFix AI API endpoint'
+    required: false
+    default: 'https://api.autofix.ai'
+  traceback-file:
+    description: 'File containing the CI traceback. Pipe pytest output here.'
+    required: false
+    default: '/tmp/autofix_traceback.txt'
+  github-token:
+    description: 'Token for posting PR comments'
+    required: false
+    default: '${{ github.token }}'
+  auto-apply:
+    description: 'Auto-apply high-confidence rule engine fixes'
+    required: false
+    default: 'false'
+  max-wait-seconds:
+    description: 'Max seconds to wait for repair'
+    required: false
+    default: '120'
+
+outputs:
+  fix-status:
+    description: 'fixed | failed | out_of_scope | error | skipped'
+  fix-confidence:
+    description: 'Confidence score 0.0-1.0'
+  fix-layer:
+    description: 'rule | cache | llm | none'
+  fix-cost-usd:
+    description: 'LLM cost (0.0 for rule/cache fixes)'
+  fix-explanation:
+    description: 'One-sentence developer explanation'
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Run AutoFix AI
+      shell: bash
+      env:
+        AUTOFIX_API_URL: ${{ inputs.api-url }}
+        AUTOFIX_API_KEY: ${{ inputs.api-key }}
+        AUTOFIX_TRACEBACK_FILE: ${{ inputs.traceback-file }}
+        AUTOFIX_MAX_WAIT: ${{ inputs.max-wait-seconds }}
+        AUTOFIX_GITHUB_TOKEN: ${{ inputs.github-token }}
+        AUTOFIX_AUTO_APPLY: ${{ inputs.auto-apply }}
+      run: python3 ${{ github.action_path }}/entrypoint.py

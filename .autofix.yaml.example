@@ -1,0 +1,34 @@
+# .autofix.yaml — AutoFix AI Configuration Template
+# Copy this file to .autofix.yaml in your project root.
+# Run: autofix-init  (to generate interactively)
+# Docs: https://docs.autofix.ai/configuration
+
+api_key: $AUTOFIX_API_KEY   # Set as env var — NEVER commit the actual key
+api_url: https://api.autofix.ai
+
+repair:
+  auto_apply: false          # Set true only after you trust the confidence gate
+  min_confidence: 0.80
+  validation_level: basic    # basic | imports | tests
+  scope:
+    - dependency
+    - env_var
+    - syntax
+    - runtime_obvious
+
+ci:
+  post_pr_comment: true
+  create_draft_pr: false
+  github_step_summary: true
+  exit_code: 0
+
+memory:
+  submit_feedback: true
+  retention_days: 365
+
+exclude:
+  paths:
+    - "migrations/**"
+    - "*.sql"
+    - ".env*"
+  error_types: []

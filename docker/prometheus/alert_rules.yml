@@ -1,0 +1,209 @@
+groups:
+  - name: autofix_repair_health
+    interval: 30s
+    rules:
+      # ── Fix rate alerts ─────────────────────────────────────────────────────
+      - alert: LowFixRate
+        expr: |
+          (
+            rate(autofix_repairs_total{status="fixed"}[5m])
+            /
+            rate(autofix_repairs_total[5m])
+          ) < 0.60
+        for: 10m
+        labels:
+          severity: warning
+          team: engineering
+        annotations:
+          summary: "AutoFix fix rate dropped below 60%"
+          description: >
+            Fix rate is {{ $value | humanizePercentage }} over the last 5 minutes.
+            Normal range is 70–95%. Check rule engine patterns and error category distribution.
+          runbook: "https://docs.autofix.ai/runbooks/low-fix-rate"
+
+      - alert: CriticallyLowFixRate
+        expr: |
+          (
+            rate(autofix_repairs_total{status="fixed"}[5m])
+            /
+            rate(autofix_repairs_total[5m])
+          ) < 0.30
+        for: 5m
+        labels:
+          severity: critical
+          team: engineering
+        annotations:
+          summary: "AutoFix fix rate is critically low (< 30%)"
+          description: >
+            Fix rate: {{ $value | humanizePercentage }}.
+            This suggests the error distribution has shifted to categories
+            outside the rule engine coverage. LLM fallback may be saturated.
+
+      # ── LLM cost alerts ─────────────────────────────────────────────────────
+      - alert: HighLLMCostRate
+        expr: rate(autofix_llm_cost_usd_total[1h]) * 3600 > 10
+        for: 5m
+        labels:
+          severity: warning
+          team: engineering
+        annotations:
+          summary: "LLM cost exceeding $10/hour"
+          description: >
+            Current LLM spend rate: ${{ $value | printf "%.2f" }}/hour.
+            This suggests the rule engine is missing patterns and falling back
+            to LLM too often. Check rule engine hit rate.
+
+      - alert: CriticalLLMCost
+        expr: rate(autofix_llm_cost_usd_total[1h]) * 3600 > 50
+        for: 2m
+        labels:
+          severity: critical
+          team: engineering
+        annotations:
+          summary: "LLM cost exceeding $50/hour — possible runaway"
+          description: >
+            LLM cost rate: ${{ $value | printf "%.2f" }}/hour.
+            Consider enabling rate limiting or temporary LLM disable.
+
+      # ── Rule engine alerts ──────────────────────────────────────────────────
+      - alert: RuleEngineHitRateLow
+        expr: |
+          (
+            rate(autofix_repairs_total{source_layer="rule"}[10m])
+            /
+            rate(autofix_repairs_total[10m])
+          ) < 0.30
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Rule engine hit rate < 30% — LLM bearing too much load"
+          description: >
+            Rule engine is handling {{ $value | humanizePercentage }} of repairs.
+            Target is 60–70%. Review error_category distribution.
+
+      # ── Cache health ─────────────────────────────────────────────────────────
+      - alert: CacheHitRateLow
+        expr: |
+          (
+            rate(autofix_cache_hits_total[5m])
+            /
+            (rate(autofix_cache_hits_total[5m]) + rate(autofix_cache_misses_total[5m]))
+          ) < 0.20
+        for: 20m
+        labels:
+          severity: info
+        annotations:
+          summary: "Cache hit rate below 20%"
+          description: >
+            Cache hit rate: {{ $value | humanizePercentage }}.
+            Consider warming cache from high-confidence memory entries.
+
+      # ── Memory poisoning detection ───────────────────────────────────────────
+      - alert: HighRevertRate
+        expr: |
+          (
+            rate(autofix_repairs_total{user_feedback="reverted"}[1h])
+            /
+            rate(autofix_repairs_total{user_feedback=~"accepted|rejected|reverted"}[1h])
+          ) > 0.05
+        for: 30m
+        labels:
+          severity: critical
+          team: engineering
+        annotations:
+          summary: "High revert rate (> 5%) — memory poisoning risk"
+          description: >
+            Revert rate: {{ $value | humanizePercentage }}.
+            Bad patterns may be entering the Second Brain.
+            Run: POST /api/v1/admin/memory/audit to identify affected entries.
+          runbook: "https://docs.autofix.ai/runbooks/memory-poisoning"
+
+      # ── API health ────────────────────────────────────────────────────────────
+      - alert: HighErrorRate
+        expr: |
+          (
+            rate(http_requests_total{status=~"5.."}[5m])
+            /
+            rate(http_requests_total[5m])
+          ) > 0.05
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "HTTP 5xx rate > 5%"
+          description: "{{ $value | humanizePercentage }} of requests returning 5xx errors."
+
+      - alert: SlowRepairLatency
+        expr: histogram_quantile(0.95, rate(autofix_repair_duration_seconds_bucket[5m])) > 30
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "P95 repair latency > 30s"
+          description: >
+            P95 latency: {{ $value | printf "%.1f" }}s.
+            This may indicate LLM timeout or database slowness.
+
+      # ── SSE connections ───────────────────────────────────────────────────────
+      - alert: TooManyActiveSSE
+        expr: autofix_sse_connections_active > 500
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Too many active SSE connections (> 500)"
+          description: >
+            {{ $value }} active SSE connections.
+            Check for clients that are not closing connections properly.
+
+  - name: autofix_infrastructure
+    interval: 60s
+    rules:
+      - alert: DatabaseDown
+        expr: up{job="postgres"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "PostgreSQL is down"
+
+      - alert: RedisDown
+        expr: up{job="redis"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Redis is down — cache and rate limiting unavailable"
+
+      - alert: APIDown
+        expr: up{job="autofix-api"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "AutoFix API is down"
+
+      - alert: HighMemoryUsage
+        expr: |
+          (
+            process_resident_memory_bytes{job="autofix-api"}
+            / 1024 / 1024
+          ) > 1500
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "API process memory > 1.5GB"
+          description: "Memory: {{ $value | printf \"%.0f\" }}MB. Check for memory leaks."
+
+      - alert: PgvectorSlowQuery
+        expr: histogram_quantile(0.95, rate(autofix_vector_search_duration_seconds_bucket[5m])) > 0.5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "pgvector ANN search P95 > 500ms"
+          description: >
+            Vector search is slow. This may indicate the HNSW index needs rebuild
+            or memory_entries has grown beyond optimal size.
