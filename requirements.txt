@@ -10,7 +10,7 @@ pydantic-settings==2.7.0
 # Database
 sqlalchemy==2.0.36
 asyncpg==0.30.0
-alembic==1.14.0
+alembic==1.18.4
 psycopg2-binary==2.9.10
 
 # Redis
