@@ -19,7 +19,7 @@ cachetools==5.5.0
 
 # Security
 passlib[argon2]==1.7.4
-argon2-cffi==23.1.0
+argon2-cffi==25.1.0
 cryptography==44.0.0
 PyJWT==2.10.1
 
